@@ -13,32 +13,13 @@ struct ContentView: View {
     @State private var favoritesViewModel: FavoritesViewModel = FavoritesViewModel()
 
     var body: some View {
-        ZStack {
-            Color("BackgroundColor")
-                .ignoresSafeArea()
-            TabView {
-                WikiView()
-                    .tabItem {
-                        Label("Wiki", systemImage: "books.vertical.fill")
-                            .tint(.accentColor)
-                    }
-                SongListView(songs: SongsModel())
-                    .tabItem {
-                        Label("Reproductor", systemImage: "music.note")
-                            .tint(.accentColor)
-                    }
-                GamesView()
-                    .tabItem {
-                        Label("Juegos", systemImage: "gamecontroller.fill")
-                            .tint(.accentColor)
-                    }
-                ProfileSettingsView()
-                    .tabItem {
-                        Label("Opciones", systemImage: "gearshape.2.fill")
-                            .tint(.accentColor)
-                    }
-            }
+        TabView {
+            Tab("Wiki", systemImage: "books.vertical") { WikiView() }
+            Tab("Reproductor", systemImage: "music.note") { SongListView(songs: SongsModel()) }
+            Tab("Juegos", systemImage: "gamecontroller") { GamesView() }
+            Tab("Opciones", systemImage: "gearshape") { ProfileSettingsView() }
         }
+        .tint(.blue)
         .environment(favoritesViewModel)
         .task(id: session.userID) {
             favoritesViewModel.resetForSession()
@@ -55,6 +36,31 @@ struct ContentView: View {
         }
     }
 }
+
+struct MenuRow: View {
+    @Environment(\.dynamicTypeSize) private var textSize
+    let title: Text
+    let artwork: String
+
+    var body: some View {
+        HStack(spacing: 16) {
+            if !textSize.isAccessibilitySize {
+                Image(decorative: artwork)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 72, height: 60)
+            }
+            title
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
 #Preview {
     ContentView().environment(SessionStore())
 }

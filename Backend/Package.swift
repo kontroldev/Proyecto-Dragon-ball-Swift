@@ -26,7 +26,7 @@ let package = Package(
         .executableTarget(name: "Run", dependencies: ["App"]),
         .testTarget(name: "CardRulesTests", dependencies: ["CardRules"]),
         .testTarget(name: "AppTests", dependencies: ["App", "CardRules",
-            .product(name: "XCTVapor", package: "vapor"),
+            .product(name: "VaporTesting", package: "vapor"),
             .product(name: "FluentSQLiteDriver", package: "fluent-sqlite-driver"),
         ]),
     ]

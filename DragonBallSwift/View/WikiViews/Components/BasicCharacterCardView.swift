@@ -9,16 +9,20 @@ import Kingfisher
 import SwiftUI
 
 struct BasicCharacterCardView: View {
-    @Environment(FavoritesViewModel.self) private var favorites
     let character: CharactersModel
     let logo: String
     @State private var isLoading = true
     @State private var imageFailed = false
 
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         VStack(spacing: 8) {
             ZStack {
                 KFImage(URL(string: character.image))
+                    .downsampling(size: CGSize(width: 140, height: 140))
+                    .scaleFactor(displayScale)
+                    .cancelOnDisappear(true)
                     .onSuccess { _ in
                         isLoading = false
                         imageFailed = false
@@ -50,22 +54,38 @@ struct BasicCharacterCardView: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .contextMenu {
-            Button {
-                Task {
-                    if favorites.isFavorite(characterID: character.id) {
-                        _ = await favorites.removeFromFavorites(characterID: character.id)
-                    } else {
-                        await favorites.addToFavorites(characterID: character.id)
-                    }
+        .contextMenu { FavoriteButton(character: character) }
+    }
+}
+
+struct FavoriteButton: View {
+    @Environment(FavoritesViewModel.self) private var favorites
+    let character: CharactersModel
+
+    var body: some View {
+        let saved = favorites.isFavorite(characterID: character.id)
+        Button {
+            Task {
+                if saved {
+                    _ = await favorites.removeFromFavorites(characterID: character.id)
+                } else {
+                    await favorites.addToFavorites(characterID: character.id)
                 }
-            } label: {
-                Label(
-                    favorites.isFavorite(characterID: character.id)
-                        ? "Quitar de favoritos" : "Agregar a favoritos",
-                    systemImage: favorites.isFavorite(characterID: character.id) ? "heart.fill" : "heart")
             }
+        } label: {
+            Label {
+                if saved {
+                    Text("Quitar de favoritos")
+                } else {
+                    Text("Guardar favorito")
+                }
+            } icon: {
+                Image(systemName: saved ? "heart.fill" : "heart")
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel(saved ? Text("Quitar a \(character.name) de favoritos") : Text("Guardar a \(character.name) en favoritos"))
     }
 }
 

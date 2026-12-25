@@ -1,11 +1,14 @@
 import FluentSQLiteDriver
 import JWTKit
-import XCTVapor
+import Foundation
+import Testing
+import VaporTesting
 
 @testable import App
 
-final class BackendTests: XCTestCase {
-    func testFavoritesIsolationAndSessionRevocation() async throws {
+struct BackendTests {
+    @Test
+    func favoritesIsolationAndSessionRevocation() async throws {
         let app = try await Application.make(.testing)
         app.databases.use(.sqlite(.memory), as: .sqlite)
         app.migrations.add(CreateSchema())
@@ -28,48 +31,48 @@ final class BackendTests: XCTestCase {
             let headerA = HTTPHeaders([("Authorization", "Bearer \(tokenA)")])
             let headerB = HTTPHeaders([("Authorization", "Bearer \(tokenB)")])
             try await app.test(.GET, "v1/favorites") { res async throws in
-                XCTAssertEqual(res.status, .unauthorized)
+                #expect(res.status == .unauthorized)
             }
             try await app.test(.PUT, "v1/favorites/7", headers: headerA) { res async throws in
-                XCTAssertEqual(res.status, .noContent)
+                #expect(res.status == .noContent)
             }
             try await app.test(.PUT, "v1/favorites/7", headers: headerA) { res async throws in
-                XCTAssertEqual(res.status, .noContent)
+                #expect(res.status == .noContent)
             }
             let count = try await Favorite.query(on: app.db).count()
-            XCTAssertEqual(count, 1)
+            #expect(count == 1)
             try await app.test(.GET, "v1/favorites", headers: headerB) { res async throws in
-                XCTAssertEqual(try res.content.decode([FavoriteResponse].self).count, 0)
+                #expect(try res.content.decode([FavoriteResponse].self).count == 0)
             }
             try await app.test(.DELETE, "v1/favorites/7", headers: headerB) { res async throws in
-                XCTAssertEqual(res.status, .noContent)
+                #expect(res.status == .noContent)
             }
             try await app.test(.GET, "v1/favorites", headers: headerA) { res async throws in
-                XCTAssertEqual(try res.content.decode([FavoriteResponse].self).map(\.characterID), [7])
+                #expect(try res.content.decode([FavoriteResponse].self).map(\.characterID) == [7])
             }
             try await app.test(.PUT, "v1/favorites/-1", headers: headerA) { res async throws in
-                XCTAssertEqual(res.status, .badRequest)
+                #expect(res.status == .badRequest)
             }
             try await app.test(.DELETE, "v1/auth/session", headers: headerA) { res async throws in
-                XCTAssertEqual(res.status, .noContent)
+                #expect(res.status == .noContent)
             }
             try await app.test(.GET, "v1/favorites", headers: headerA) { res async throws in
-                XCTAssertEqual(res.status, .unauthorized)
+                #expect(res.status == .unauthorized)
             }
             try await app.test(.GET, "v1/favorites", headers: headerB) { res async throws in
-                XCTAssertEqual(res.status, .ok)
+                #expect(res.status == .ok)
             }
             let expired = String(repeating: "c", count: 64)
             try await UserSession(
                 userID: first.requireID(), hash: tokenHash(expired), expiresAt: .distantPast
             ).create(on: app.db)
             try await app.test(.GET, "v1/me", headers: HTTPHeaders([("Authorization", "Bearer \(expired)")]))
-            { res async throws in XCTAssertEqual(res.status, .unauthorized) }
+            { res async throws in #expect(res.status == .unauthorized) }
             try await app.test(
                 .POST, "v1/auth/google",
                 beforeRequest: { req async throws in
                     try req.content.encode(GoogleLogin(idToken: ""))
-                }, afterResponse: { res async throws in XCTAssertEqual(res.status, .badRequest) })
+                }, afterResponse: { res async throws in #expect(res.status == .badRequest) })
             try await app.asyncShutdown()
         } catch {
             try await app.asyncShutdown()
@@ -77,7 +80,8 @@ final class BackendTests: XCTestCase {
         }
     }
 
-    func testLoginCreatesAndReusesUser() async throws {
+    @Test
+    func loginCreatesAndReusesUser() async throws {
         let app = try await Application.make(.testing)
         app.databases.use(.sqlite(.memory), as: .sqlite)
         app.migrations.add(CreateSchema())
@@ -91,26 +95,26 @@ final class BackendTests: XCTestCase {
                         try req.content.encode(GoogleLogin(idToken: "verified-by-stub"))
                     },
                     afterResponse: { res async throws in
-                        XCTAssertEqual(res.status, .ok)
+                        #expect(res.status == .ok)
                         let session = try res.content.decode(SessionResponse.self)
-                        XCTAssertEqual(session.token.utf8.count, 64)
-                        XCTAssertGreaterThan(session.expiresAt, Date().timeIntervalSince1970)
+                        #expect(session.token.utf8.count == 64)
+                        #expect(session.expiresAt > Date().timeIntervalSince1970)
                         let stored = try await UserSession.query(on: app.db)
                             .filter(\.$tokenHash == tokenHash(session.token)).first()
-                        XCTAssertNotNil(stored)
-                        XCTAssertNotEqual(stored?.tokenHash, session.token)
+                        #expect(stored != nil)
+                        #expect(stored?.tokenHash != session.token)
                         try await app.test(
                             .GET, "v1/me",
                             headers: HTTPHeaders([
                                 ("Authorization", "Bearer \(session.token)")
                             ])
                         ) { res async throws in
-                            XCTAssertEqual(try res.content.decode(UserResponse.self).userID, session.userID)
+                            #expect(try res.content.decode(UserResponse.self).userID == session.userID)
                         }
                     })
             }
             let count = try await User.query(on: app.db).count()
-            XCTAssertEqual(count, 1)
+            #expect(count == 1)
             try await app.asyncShutdown()
         } catch {
             try await app.asyncShutdown()
@@ -118,7 +122,8 @@ final class BackendTests: XCTestCase {
         }
     }
 
-    func testGoogleClaimsAndTampering() async throws {
+    @Test
+    func googleClaimsAndTampering() async throws {
         let keys = JWTKeyCollection()
         await keys.add(hmac: "test-only-key-not-used-in-server", digestAlgorithm: .sha256)
         let valid = GoogleIdentity(
@@ -127,21 +132,21 @@ final class BackendTests: XCTestCase {
         let token = try await keys.sign(valid)
         let verified = try await keys.verify(token, as: GoogleIdentity.self)
         try verified.aud.verifyIntendedAudience(includes: "client")
-        XCTAssertThrowsError(try verified.aud.verifyIntendedAudience(includes: "another-client"))
+        #expect(throws: (any Error).self) {
+            try verified.aud.verifyIntendedAudience(includes: "another-client")
+        }
         for identity in [
             GoogleIdentity(sub: "subject", iss: "attacker", aud: valid.aud, exp: valid.exp),
             GoogleIdentity(sub: "subject", iss: valid.iss, aud: valid.aud, exp: .init(value: .distantPast)),
         ] {
             let invalid = try await keys.sign(identity)
-            do {
-                _ = try await keys.verify(invalid, as: GoogleIdentity.self)
-                XCTFail("Claims inválidas aceptadas")
-            } catch {}
+            await #expect(throws: (any Error).self) {
+                try await keys.verify(invalid, as: GoogleIdentity.self)
+            }
         }
-        do {
-            _ = try await keys.verify(token + "tampered", as: GoogleIdentity.self)
-            XCTFail("Firma inválida aceptada")
-        } catch {}
+        await #expect(throws: (any Error).self) {
+            try await keys.verify(token + "tampered", as: GoogleIdentity.self)
+        }
     }
 }
 

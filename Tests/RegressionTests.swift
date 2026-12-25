@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import Testing
 
 @MainActor
 final class FakeFavoriteStore: FavoriteCharacterStoring {
@@ -40,7 +41,7 @@ final class StubNetworkClient: NetworkClientProtocol {
             items: items,
             meta: Meta(totalItems: 3, itemCount: 2, itemsPerPage: 2, totalPages: 2, currentPage: page),
             links: Links(first: nil, previous: nil, next: nil, last: nil))
-        return response as! T
+        return try #require(response as? T)
     }
 }
 
@@ -79,61 +80,74 @@ actor StubURLSession: URLSessionProtocol {
     }
 }
 
-@main
+@MainActor
 struct RegressionTests {
-    @MainActor static func main() async throws {
-        expect(
+    @Test func missingAudio() {
+        #expect(
             SongResource(name: "__missing_audio_regression__").url == nil,
             "Un archivo de audio ausente no provoca un cierre")
+    }
+
+    @Test func networkErrors() async throws {
         do {
             let _: Meta = try await NetworkClient(urlSession: StubURLSession(status: 401))
                 .call(urlString: "https://example.com", method: .get, of: Meta.self)
-            preconditionFailure("Debe propagar el error HTTP")
+            Issue.record("Debe propagar el error HTTP")
         } catch ApiError.httpError(let status) {
-            expect(status == 401, "Un error de autenticación no se describe como 404")
+            #expect(status == 401, "Un error de autenticación no se describe como 404")
         }
         do {
             let _: Meta = try await NetworkClient(urlSession: StubURLSession(cancelled: true))
                 .call(urlString: "https://example.com", method: .get, of: Meta.self)
-            preconditionFailure("Debe propagar la cancelación")
-        } catch is CancellationError {
-            expect(true, "Una cancelación no se presenta como fallo de conexión")
-        }
+            Issue.record("Debe propagar la cancelación")
+        } catch is CancellationError {}
+    }
+
+    @Test func characterDetails() throws {
         let detailJSON =
             #"{"id":1,"name":"Goku","ki":"1","maxKi":"2","race":"Saiyan","gender":"Male","description":"Descripción","image":"https://example.com/goku.png","affiliation":"Z Fighter","originPlanet":null,"transformations":[{"id":2,"name":"Super Saiyan","image":"https://example.com/form.png","ki":"3"}]}"#
         let detail = try JSONDecoder().decode(SingleCharacter.self, from: Data(detailJSON.utf8))
-        expect(
+        #expect(
             detail.toCharactersModel().transformations.count == 1 && detail.originPlanet == nil,
             "Decodifica planeta ausente y conserva transformaciones")
+    }
+
+    @Test func catalogPagination() async throws {
         let network = StubNetworkClient()
         let catalog = try await CharacterCatalogService(networkClient: network).fetchCharacters()
-        expect(network.pages == [1, 2], "Consulta todas las páginas")
-        expect(catalog.items.map(\.id) == [1, 2, 3], "Elimina duplicados entre páginas")
+        #expect(network.pages == [1, 2], "Consulta todas las páginas")
+        #expect(catalog.items.map(\.id) == [1, 2, 3], "Elimina duplicados entre páginas")
         let mapped = character(1).toCharactersModel()
-        expect(mapped.planet.isEmpty && mapped.affiliation == "Z Fighter", "No confunde afiliación y planeta")
+        #expect(mapped.planet.isEmpty && mapped.affiliation == "Z Fighter", "No confunde afiliación y planeta")
+    }
+
+    @Test func characterSearch() async {
         let viewModel = CharactersViewModel(
             referent: "all", logo: "", sagas: "", charactersService: StubCatalog())
-        expect(viewModel.searchCharacters(characterName: "goku").isEmpty, "Consulta antes de cargar")
+        #expect(viewModel.searchCharacters(characterName: "goku").isEmpty, "Consulta antes de cargar")
         await viewModel.getCharacters()
-        expect(
+        #expect(
             viewModel.searchCharacters(characterName: " GOKU ").count == 1,
             "La búsqueda se actualiza tras cargar")
-        expect(
+        #expect(
             viewModel.searchCharacters(characterName: "sin coincidencias").isEmpty,
             "No sustituye resultados vacíos")
 
+    }
+
+    @Test func favoriteWritesAndSessionChanges() async {
         let store = FakeFavoriteStore()
         let favorites = FavoritesViewModel(charactersService: StubCatalog(), store: store)
         store.fails = true
         await favorites.addToFavorites(characterID: 1)
-        expect(!favorites.isFavorite(characterID: 1), "Una escritura fallida no marca el favorito")
+        #expect(!favorites.isFavorite(characterID: 1), "Una escritura fallida no marca el favorito")
         store.fails = false
         await favorites.addToFavorites(characterID: 1)
         await favorites.addToFavorites(characterID: 1)
-        expect(favorites.favoriteCharactersIDs.count == 1, "No duplica favoritos")
+        #expect(favorites.favoriteCharactersIDs.count == 1, "No duplica favoritos")
         store.fails = true
         let removed = await favorites.removeFromFavorites(characterID: 1)
-        expect(
+        #expect(
             !removed && favorites.isFavorite(characterID: 1), "Una eliminación fallida conserva el favorito")
         store.fails = false
         store.suspendsRead = true
@@ -143,47 +157,49 @@ struct RegressionTests {
         favorites.resetForSession()
         store.pendingRead?.resume(returning: [FavoriteCharacter(characterID: 1)])
         await load.value
-        expect(favorites.favoriteCharactersIDs.isEmpty, "Una respuesta antigua no contamina la nueva sesión")
+        #expect(favorites.favoriteCharactersIDs.isEmpty, "Una respuesta antigua no contamina la nueva sesión")
 
+    }
+
+    @Test func memoryGame() async throws {
         let memory = MemoryGameViewModel()
         memory.resetGameAll(cardList: memory.createCardList())
         memory.checkForMatch()
-        expect(memory.score == 0, "Comprobar sin pareja no accede fuera de rango")
-        let first = memory.cardList[0]
+        #expect(memory.score == 0, "Comprobar sin pareja no accede fuera de rango")
+        let first = try #require(memory.cardList.first)
         memory.choose(first)
         memory.choose(first)
-        expect(memory.userChoices.count == 1, "No selecciona dos veces la misma carta")
-        let second = memory.cardList.first { $0.text != first.text }!
+        #expect(memory.userChoices.count == 1, "No selecciona dos veces la misma carta")
+        let second = try #require(memory.cardList.first { $0.text != first.text })
         memory.choose(second)
-        memory.choose(memory.cardList.first { $0.id != first.id && $0.id != second.id }!)
-        expect(memory.userChoices.count == 2, "Bloquea una tercera selección")
+        let third = try #require(memory.cardList.first { $0.id != first.id && $0.id != second.id })
+        memory.choose(third)
+        #expect(memory.userChoices.count == 2, "Bloquea una tercera selección")
         memory.resetGameAll(cardList: memory.cardList)
         try await Task.sleep(for: .seconds(1))
-        expect(
+        #expect(
             memory.attempts == 0 && memory.cardList.allSatisfy { !$0.isFaceUp },
             "Reiniciar cancela una pareja pendiente")
-        expect(!memory.gameOver(10), "Primer nivel sin límite de intentos")
+        #expect(!memory.gameOver(10), "Primer nivel sin límite de intentos")
         memory.difficulty = .level_2
-        expect(memory.gameOver(10), "Segundo nivel con límite de intentos")
+        #expect(memory.gameOver(10), "Segundo nivel con límite de intentos")
 
-        let tetris = TetrisViewModel()
-        let shape = IShape()
-        expect(tetris.isInValidPosition(shape: shape), "Permite la entrada de una pieza desde arriba")
-        tetris.storeShapeInGrid(shape: shape)
-        expect(tetris.gameIsOver, "No escribe coordenadas negativas al fijar una pieza")
-        tetris.restartGame()
-        tetris.gameIsStopped = true
-        let positions = tetris.activeShape!.occuppiedPositions.map { "\($0.x),\($0.y)" }
-        tetris.moveLeft()
-        expect(
-            positions == tetris.activeShape!.occuppiedPositions.map { "\($0.x),\($0.y)" },
-            "La pausa bloquea controles")
-        tetris.cancellableSet.removeAll()
-        print("Todas las pruebas de regresión han pasado.")
     }
 
-    static func expect(_ condition: Bool, _ message: String) {
-        precondition(condition, message)
-        print("✓ \(message)")
+    @Test func tetrix() throws {
+        let tetris = TetrisViewModel()
+        let shape = IShape()
+        #expect(tetris.isInValidPosition(shape: shape), "Permite la entrada de una pieza desde arriba")
+        tetris.storeShapeInGrid(shape: shape)
+        #expect(tetris.gameIsOver, "No escribe coordenadas negativas al fijar una pieza")
+        tetris.restartGame()
+        tetris.gameIsStopped = true
+        let shapeBeforeMove = try #require(tetris.activeShape)
+        let positions = shapeBeforeMove.occuppiedPositions.map { "\($0.x),\($0.y)" }
+        tetris.moveLeft()
+        #expect(
+            positions == tetris.activeShape?.occuppiedPositions.map { "\($0.x),\($0.y)" },
+            "La pausa bloquea controles")
+        tetris.cancellableSet.removeAll()
     }
 }

@@ -1,6 +1,40 @@
 import SwiftUI
 
-private let battleRules = "Gana quien se quede sin cartas. Juega el mismo color o valor. Salto omite un rival; Reversa cambia el sentido; +2 y +4 hacen robar y perder turno. +4 solo si no tienes el color activo. Robar termina tu turno. No se acumulan penalizaciones. El aviso de una carta es automático."
+private let battleRules = """
+Gana quien vacía su mano. Juega por color, número o símbolo. Si robas, solo puedes jugar la carta recién robada o pasar.
+
+Salto omite un turno y Reversa cambia el sentido. +2 y +4 obligan a robar y perder turno, incluso al cerrar la ronda. No se acumulan. Solo puedes usar +4 si no tienes el color activo.
+
+Al quedarte con una carta, pulsa «¡Una!» antes de que te señalen. Si te pillan antes de la siguiente jugada o robo, robas dos.
+"""
+
+private struct TurnOptions: View {
+    let chooseColor: Bool
+    let undeclaredPlayer: Int?
+    let seat: Int
+    let choose: (BattleColor) -> Void
+    let announce: () -> Void
+
+    var body: some View {
+        if chooseColor {
+            Menu("Elige el color inicial") {
+                ForEach(BattleColor.allCases, id: \.self) { color in
+                    Button(color.rawValue) { choose(color) }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+        } else if let undeclaredPlayer {
+            Button(action: announce) {
+                if undeclaredPlayer == seat {
+                    Text("¡Una!")
+                } else {
+                    Text("Señalar al jugador \(undeclaredPlayer + 1)")
+                }
+            }
+            .buttonStyle(.borderedProminent)
+        }
+    }
+}
 
 private func battleTint(_ color: BattleColor?) -> Color {
     switch color {
@@ -347,8 +381,7 @@ private struct BattleTable: View {
     var flights: [CardFlight] = []
     var avatars = defaultAvatars
     var names: [String] = []
-    /// Tiempo restante de la partida ya formateado (mm:ss).
-    var clock: String?
+    var canPass = false
     let play: (BattleCard) -> Void
     let draw: () -> Void
     let restart: () -> Void
@@ -464,17 +497,6 @@ private struct BattleTable: View {
                 seatBadge((seat + 3) % 4, size: badge)
                     .position(x: rightX, y: sideY)
 
-                if let clock {
-                    Label(clock, systemImage: "alarm.fill")
-                        .font(.system(size: 15 * scale, weight: .heavy, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.black.opacity(0.45), in: Capsule())
-                        .overlay(Capsule().stroke(.white.opacity(0.6), lineWidth: 1.5))
-                        .position(x: leftX + 10, y: badge * 0.35)
-                        .accessibilityLabel("Tiempo restante \(clock)")
-                }
-
                 Text(message)
                     .font(.caption.bold()).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.center)
                     .padding(.horizontal, 12).padding(.vertical, 5)
@@ -526,7 +548,8 @@ private struct BattleTable: View {
             .rotation3DEffect(.degrees(40), axis: (x: 1, y: 0, z: 0))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Robar una carta y pasar turno")
+        .disabled(!canDraw)
+        .accessibilityLabel(canPass ? "Pasar turno" : "Robar una carta")
     }
 
     // MARK: Asientos
@@ -642,7 +665,7 @@ private struct BattleTable: View {
                 Ellipse()
                     .fill(RadialGradient(colors: [Color(red: 1, green: 0.4, blue: 0.4), Color(red: 0.85, green: 0.05, blue: 0.1)], center: .init(x: 0.35, y: 0.3), startRadius: 2, endRadius: size * 0.7))
                     .frame(width: size, height: size * 0.9)
-                Text("ROBAR")
+                Text(canPass ? "PASAR" : "ROBAR")
                     .font(.custom("SaiyanSans", size: size * 0.34))
                     .foregroundStyle(.yellow)
                     .shadow(color: .black, radius: 0, x: 1.5, y: 1.5)
@@ -654,7 +677,8 @@ private struct BattleTable: View {
         }
         .buttonStyle(.plain)
         .saturation(canDraw ? 1 : 0.5)
-        .accessibilityLabel("Robar una carta y pasar turno")
+        .disabled(!canDraw)
+        .accessibilityLabel(canPass ? "Pasar turno" : "Robar una carta")
     }
 
     private func winnerOverlay(_ winner: Int) -> some View {
@@ -799,27 +823,22 @@ struct BattleCardsView: View {
     @State private var game = BattleGame()
     @State private var phase = BattlePhase.setup
     @State private var flights: [CardFlight] = []
-    @State private var remaining = BattleCardsView.matchSeconds
-    @State private var timeWinner: Int?
     @State private var pendingCard: BattleCard?
     @State private var showsRules = false
     @AppStorage("battleAvatars") private var storedAvatars = defaultAvatars.joined(separator: ",")
 
-    private static let matchSeconds = 300
 
     private var avatars: [String] {
         let list = storedAvatars.split(separator: ",").map(String.init)
         return list.count == 4 ? list : defaultAvatars
     }
     private var names: [String] { avatars.map(characterName) }
-    /// Gana quien se queda sin cartas o, si se acaba el tiempo, quien tenga menos.
-    private var winner: Int? { game.winner ?? timeWinner }
+    private var winner: Int? { game.winner }
     private var isAnimating: Bool { phase != .playing || !flights.isEmpty }
     /// Sustituye "Rival N" de las reglas por el nombre del personaje elegido.
     private var message: String {
         (1..<4).reduce(game.message) { $0.replacingOccurrences(of: "Rival \($1)", with: names[$1]) }
     }
-    private var clock: String { String(format: "%02d:%02d", remaining / 60, remaining % 60) }
 
     var body: some View {
         NavigationStack {
@@ -829,6 +848,16 @@ struct BattleCardsView: View {
                                     start: startMatch)
                 } else {
                     table.overlay { countdownOverlay }
+                        .safeAreaInset(edge: .top) {
+                            if phase == .playing && flights.isEmpty {
+                                TurnOptions(
+                                    chooseColor: game.openingWild == true && game.current == 0,
+                                    undeclaredPlayer: game.undeclaredPlayer, seat: 0,
+                                    choose: { game.chooseOpeningColor($0, player: 0) },
+                                    announce: { game.announce(player: 0) }
+                                )
+                            }
+                        }
                 }
             }
             .toolbar {
@@ -893,16 +922,6 @@ struct BattleCardsView: View {
                     deal()
                 }
             }
-            // Reloj de la partida.
-            .task(id: phase == .playing && winner == nil) {
-                guard phase == .playing, winner == nil else { return }
-                while remaining > 0 {
-                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                    remaining -= 1
-                }
-                let counts = game.hands.map(\.count)
-                withAnimation(.spring) { timeWinner = counts.indices.min { counts[$0] < counts[$1] } }
-            }
             // Turnos de la máquina.
             .task(id: "\(game.current)-\(phase == .playing)-\(winner == nil)") {
                 while phase == .playing && game.current != 0 && winner == nil {
@@ -910,6 +929,10 @@ struct BattleCardsView: View {
                     guard !Task.isCancelled else { return }
                     // Espera a que terminen de volar las cartas (p. ej. el reparto) antes de jugar.
                     guard flights.isEmpty else { continue }
+                    if game.undeclaredPlayer == 0 {
+                        do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    }
+                    guard !Task.isCancelled, phase == .playing, game.current != 0, winner == nil else { return }
                     perform { $0.botTurn() }
                 }
             }
@@ -922,12 +945,17 @@ struct BattleCardsView: View {
                            current: game.current, winner: winner, top: dealing ? nil : game.discard.last,
                            activeColor: game.activeColor, message: dealing ? "¡Prepárate!" : message,
                            playable: winner == nil ? game.hands[0].filter { game.canPlay($0, player: 0) }.map(\.id) : [],
-                           online: false, busy: isAnimating, direction: game.direction,
+                           online: false, busy: isAnimating || game.openingWild == true, direction: game.direction,
                            pile: dealing ? [] : Array(game.discard.suffix(3)), flights: flights,
-                           avatars: avatars, names: names, clock: clock,
+                           avatars: avatars, names: names, canPass: game.drawnCardID != nil,
                            play: { card in
                                if card.color == nil { pendingCard = card } else { perform { $0.play(card, player: 0) } }
-                           }, draw: { perform { $0.drawAndPass(player: 0) } }, restart: startMatch)
+                           }, draw: {
+                               perform { game in
+                                   if game.drawnCardID == nil { game.draw(player: 0) }
+                                   else { game.pass(player: 0) }
+                               }
+                           }, restart: startMatch)
     }
 
     @ViewBuilder private var countdownOverlay: some View {
@@ -947,9 +975,7 @@ struct BattleCardsView: View {
     private func startMatch() {
         game = BattleGame()
         flights = []
-        timeWinner = nil
         pendingCard = nil
-        remaining = Self.matchSeconds
         withAnimation(.spring) { phase = .countdown(5) }
     }
 
@@ -957,7 +983,7 @@ struct BattleCardsView: View {
     private func deal() {
         let step = 0.09
         var moves: [CardFlight] = []
-        for round in 0..<7 {
+        for round in 0..<(game.hands.map(\.count).max() ?? 0) {
             for player in game.hands.indices where game.hands[player].indices.contains(round) {
                 moves.append(CardFlight(card: game.hands[player][round], from: .deck, to: .seat(player),
                                         delay: Double(moves.count) * step, faceUp: player == 0))
@@ -1010,18 +1036,37 @@ private final class OnlineCardsModel {
     var error: String?
     var busy = false
     private let client = BackendClient()
+    private var revision = 0
+
+    func reset() {
+        revision += 1
+        room = nil
+        busy = false
+        error = nil
+    }
+
     func request(path: String, method: String = "POST", body: Data? = nil) async {
         guard !busy else { return }
-        busy = true; defer { busy = false }
+        // A foreground action supersedes any refresh still awaiting a response.
+        let refresh = method == "GET"
+        if !refresh {
+            revision += 1
+            busy = true
+        }
+        let requestRevision = revision
+        defer { if !refresh && revision == requestRevision { busy = false } }
         do {
             guard let session = SessionStore.shared.credential, session.expiresAt > Date().timeIntervalSince1970 else {
                 throw FavoriteStoreError.signInRequired
             }
             let data = try await client.send(method, path: path, token: session.token, body: body)
+            guard !Task.isCancelled, revision == requestRevision,
+                  SessionStore.shared.credential?.token == session.token else { return }
             let updated = try JSONDecoder().decode(CardRoomState.self, from: data)
             if room == nil || updated.code != room?.code || updated.version >= (room?.version ?? 0) { room = updated }
             error = nil
         } catch BackendError.http(let status) {
+            guard !Task.isCancelled, revision == requestRevision else { return }
             self.error = switch status {
             case 401: "Tu sesión ha caducado. Vuelve a iniciar sesión."
             case 404: "La sala no existe o ha caducado."
@@ -1030,12 +1075,17 @@ private final class OnlineCardsModel {
             case 429: "Ya tienes cinco salas activas. Reutiliza una existente."
             default: "No se pudo conectar con la sala (\(status))."
             }
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            guard !Task.isCancelled, revision == requestRevision else { return }
+            self.error = error.localizedDescription
+        }
     }
-    func action(card: BattleCard? = nil, color: BattleColor? = nil, draw: Bool = false) async {
-        guard let room else { return }
+
+    func action(in state: CardRoomState, card: BattleCard? = nil, color: BattleColor? = nil, draw: Bool = false, announce: Bool = false) async {
+        guard let room, room.code == state.code, room.version == state.version else { return }
         do {
-            let body = try JSONEncoder().encode(CardRoomAction(version: room.version, cardID: card?.id, color: color, draw: draw))
+            let body = try JSONEncoder().encode(CardRoomAction(version: room.version, cardID: card?.id, color: color,
+                draw: draw && room.canPass != true, pass: draw && room.canPass == true, announce: announce))
             await request(path: "v1/rooms/\(room.code)/actions", body: body)
         } catch { self.error = error.localizedDescription }
     }
@@ -1056,10 +1106,20 @@ struct BattleOnlineView: View {
                 if let room = model.room, room.started, let current = room.current, let color = room.color {
                     BattleTable(hand: room.hand, counts: room.counts, seat: room.seat, current: current,
                                 winner: room.winner, top: room.top, activeColor: color, message: room.message,
-                                playable: room.playable, online: true, busy: model.busy,
+                                playable: room.playable, online: true, busy: model.busy || room.openingWild == true,
+                                direction: room.direction ?? 1, canPass: room.canPass == true,
                                 play: { card in
-                                    if card.color == nil { pendingCard = card } else { Task { await model.action(card: card) } }
-                                }, draw: { Task { await model.action(draw: true) } }, restart: {})
+                                    if card.color == nil { pendingCard = card } else { Task { await model.action(in: room, card: card) } }
+                                }, draw: { Task { await model.action(in: room, draw: true) } }, restart: {})
+                        .safeAreaInset(edge: .top) {
+                            TurnOptions(
+                                chooseColor: room.openingWild == true && current == room.seat,
+                                undeclaredPlayer: room.undeclaredPlayer, seat: room.seat,
+                                choose: { color in Task { await model.action(in: room, color: color) } },
+                                announce: { Task { await model.action(in: room, announce: true) } }
+                            )
+                            .disabled(model.busy)
+                        }
                 } else if let room = model.room {
                     VStack(spacing: 20) {
                         Text("Sala \(room.code)").font(.title2.bold()).textSelection(.enabled)
@@ -1123,11 +1183,17 @@ struct BattleOnlineView: View {
             .confirmationDialog("Elige el color", isPresented: Binding(get: { pendingCard != nil }, set: { if !$0 { pendingCard = nil } }), titleVisibility: .visible) {
                 ForEach(BattleColor.allCases, id: \.self) { color in
                     Button(color.rawValue) {
-                        if let card = pendingCard { Task { await model.action(card: card, color: color) } }
+                        if let card = pendingCard, let room = model.room { Task { await model.action(in: room, card: card, color: color) } }
                         pendingCard = nil
                     }
                 }
             }
+            .onChange(of: model.room?.version) { pendingCard = nil }
+            .onChange(of: session.userID) {
+                model.reset()
+                pendingCard = nil
+            }
+            .onDisappear { model.reset() }
             .task(id: "\(model.room?.code ?? "")-\(scenePhase)") {
                 guard let room = model.room, scenePhase == .active else { return }
                 while !Task.isCancelled && model.room?.winner == nil {

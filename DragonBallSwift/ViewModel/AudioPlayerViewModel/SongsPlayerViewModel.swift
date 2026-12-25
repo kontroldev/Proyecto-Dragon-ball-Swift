@@ -7,7 +7,7 @@
 
 import AVFoundation
 import ActivityKit
-import Combine
+import Observation
 import Foundation
 
 extension TimeInterval {
@@ -17,21 +17,22 @@ extension TimeInterval {
     }
 }
 
+@Observable
 @MainActor
-final class SongsPlayerViewModel: ObservableObject {
-    @Published private(set) var currentTime: TimeInterval = 0
-    @Published private(set) var duration: TimeInterval = 0
-    @Published private(set) var isPlaying = false
-    @Published private(set) var errorMessage: String?
-    @Published var currentSongIndex = 0 {
+final class SongsPlayerViewModel {
+    private(set) var currentTime: TimeInterval = 0
+    private(set) var duration: TimeInterval = 0
+    private(set) var isPlaying = false
+    private(set) var errorMessage: String?
+    var currentSongIndex = 0 {
         didSet { currentSong = songs.indices.contains(currentSongIndex) ? songs[currentSongIndex] : nil }
     }
-    @Published private(set) var currentSong: URL?
+    private(set) var currentSong: URL?
     let songs: [URL]
-    private var activityIdentifier: String?
-    private var loadedURL: URL?
-    private var player: AVAudioPlayer?
-    private var progressTask: Task<Void, Never>?
+    @ObservationIgnored private var activityIdentifier: String?
+    @ObservationIgnored private var loadedURL: URL?
+    @ObservationIgnored private var player: AVAudioPlayer?
+    @ObservationIgnored private var progressTask: Task<Void, Never>?
 
     init(songs: [URL]? = nil) {
         self.songs = songs ?? SongsModel().arrayOfSongs.compactMap { $0.url }
