@@ -1,151 +1,84 @@
-//
-//  PlayerView.swift
-//  DragonBallSwift
-//
-//  Created by Manuel Bermudo on 4/8/24.
-//
-
-import ActivityKit
 import MediaPlayer
 import SwiftUI
 
-struct VolumeView: UIViewRepresentable {
-
-    func makeUIView(context: Context) -> MPVolumeView {
-        let volumeView = MPVolumeView()
-        let emptyImage = UIImage()
-        volumeView.setVolumeThumbImage(emptyImage, for: .normal)
-        for subview in volumeView.subviews {
-            if let slider = subview as? UISlider {
-                slider.transform = CGAffineTransform(scaleX: 1.0, y: 1.5)
-                slider.maximumTrackTintColor = UIColor.gray
-            }
-        }
-        return volumeView
-    }
+private struct VolumeView: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView { MPVolumeView() }
     func updateUIView(_ view: MPVolumeView, context: Context) {}
 }
-struct PlayerView: View {
 
-    var song: URL?
-    var songName: String
-    @ObservedObject var songsPlayer: SongsPlayerViewModel
+struct PlayerView: View {
+    let song: URL
+    let songsPlayer: SongsPlayerViewModel
 
     var body: some View {
-        ZStack {
-            RadialGradient(
-                colors: [Color("BackgroundColor")], center: .center, startRadius: 30, endRadius: 380
-            )
-            .ignoresSafeArea()
-
-            if let currentSong = songsPlayer.currentSong {
-                let songName = currentSong.lastPathComponent
-                let imageName = songName.replacingOccurrences(of: ".mp3", with: "")
-                Image(imageName)
+        let title = (songsPlayer.currentSong ?? song).deletingPathExtension().lastPathComponent
+        ScrollView {
+            VStack(spacing: 24) {
+                Image(decorative: title)
                     .resizable()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .ignoresSafeArea()
-                    .opacity(0.5)
-                    .blur(radius: 25)
-                VStack(alignment: .center, spacing: 10) {
-                    Image(imageName)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 340, height: 340)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .shadow(radius: 10)
-                        .padding(.top, 30)
-                    Spacer()
-                        .frame(height: 30)
-                    Text(imageName)
-                        .font(.title)
-                        .foregroundStyle(.white)
-                    ProgressView(value: songsPlayer.currentTime, total: max(1, songsPlayer.duration))
-                        .progressViewStyle(LinearProgressViewStyle(tint: .gray))
-                        .frame(height: 20)
-                        .padding(.horizontal, 30)
-                    Text(String(songsPlayer.currentTime.toTimeString()))
-                        .foregroundStyle(.gray)
-                    Spacer()
-                        .frame(height: 8)
-                    HStack {
-                        Button {
-                            songsPlayer.previousSong()
-                        } label: {
-                            Image(systemName: "backward.fill")
-                                .resizable()
-                                .frame(width: 45, height: 25)
-                        }
-                        .padding()
-                        .accessibilityLabel("Canción anterior")
-                        Button {
-                            if songsPlayer.isPlaying {
-                                songsPlayer.pause()
-                            } else {
-                                songsPlayer.play()
-                            }
-                        } label: {
-                            Image(systemName: songsPlayer.isPlaying ? "pause.fill" : "play.fill")
-                                .resizable()
-                                .frame(width: 30, height: 40)
-                        }
-                        .padding()
-                        .accessibilityLabel(songsPlayer.isPlaying ? "Pausar" : "Reproducir")
-                        Button {
-                            songsPlayer.nextSong()
-                        } label: {
-                            Image(systemName: "forward.fill")
-                                .resizable()
-                                .frame(width: 45, height: 25)
-                        }
-                        .padding()
-                        .accessibilityLabel("Canción siguiente")
+                    .scaledToFit()
+                    .frame(maxWidth: 340)
+                    .clipShape(.rect(cornerRadius: 16))
+                Text(title)
+                    .font(.title.bold())
+                    .multilineTextAlignment(.center)
+                PlaybackProgress(player: songsPlayer)
+                HStack(spacing: 24) {
+                    Button("Canción anterior", systemImage: "backward.fill") {
+                        songsPlayer.previousSong()
                     }
-                    Spacer()
-                        .frame(height: 8)
-                    HStack(alignment: .center) {
-                        Image(systemName: "speaker.fill")
-                            .foregroundStyle(.white)
-                            .padding(.leading, 30)
-                        ZStack {
-                            GeometryReader { geometry in
-                                VolumeView()
-                                    .frame(width: geometry.size.width * 1, height: 20)
-                                    .opacity(0.8)
-                            }
-                            .frame(height: 20)
+                    Button(songsPlayer.isPlaying ? "Pausar" : "Reproducir",
+                           systemImage: songsPlayer.isPlaying ? "pause.fill" : "play.fill") {
+                        if songsPlayer.isPlaying {
+                            songsPlayer.pause()
+                        } else {
+                            songsPlayer.play()
                         }
-
-                        Image(systemName: "speaker.wave.3.fill")
-                            .foregroundStyle(.white)
-                            .padding(.trailing, 30)
-                            .padding(.leading, 2)
                     }
-                    Spacer()
-                }
-                .onAppear {
-                    if let song = song, let songIndex = songsPlayer.songs.firstIndex(of: song) {
-                        songsPlayer.currentSongIndex = songIndex
+                    Button("Canción siguiente", systemImage: "forward.fill") {
+                        songsPlayer.nextSong()
                     }
-                    songsPlayer.play(withURL: song)
                 }
-                .onDisappear {
-                    songsPlayer.stop()
-                }
-            } else {
-                ContentUnavailableView("No hay audio disponible", systemImage: "music.note")
+                .labelStyle(.iconOnly)
+                .font(.title)
+                .buttonStyle(.borderless)
+                .controlSize(.extraLarge)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                VolumeView().frame(height: 44)
+                if let error = songsPlayer.errorMessage { Text(error) }
             }
+            .frame(maxWidth: 480)
+            .padding()
+            .frame(maxWidth: .infinity)
         }
-        .overlay(alignment: .bottom) {
-            if let error = songsPlayer.errorMessage { Text(error).padding() }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if let index = songsPlayer.songs.firstIndex(of: song) {
+                songsPlayer.currentSongIndex = index
+            }
+            songsPlayer.play(withURL: song)
+        }
+        .onDisappear { songsPlayer.stop() }
+    }
+}
+
+private struct PlaybackProgress: View {
+    let player: SongsPlayerViewModel
+
+    var body: some View {
+        VStack {
+            ProgressView(value: player.currentTime, total: max(1, player.duration))
+                .accessibilityLabel("Progreso de reproducción")
+            Text("\(player.currentTime.toTimeString()) / \(player.duration.toTimeString())")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
         }
     }
 }
 
 #Preview {
     if let url = Bundle.main.url(forResource: "Dragon Ball GT", withExtension: "mp3") {
-        PlayerView(song: url, songName: "Dragon Ball GT", songsPlayer: SongsPlayerViewModel())
-    } else {
-        PlayerView(song: nil, songName: "test", songsPlayer: SongsPlayerViewModel())
+        PlayerView(song: url, songsPlayer: SongsPlayerViewModel())
     }
 }

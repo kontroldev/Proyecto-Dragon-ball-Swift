@@ -88,18 +88,26 @@ func cardRoomRoutes(_ app: Application) {
         return try await lockedRoom(req) { room, payload in
             guard let seat = payload.members.firstIndex(of: user) else { throw Abort(.forbidden) }
             guard payload.version == action.version else { throw Abort(.conflict, reason: "La partida cambió. Actualiza antes de jugar.") }
-            guard var game = payload.game, game.winner == nil, game.current == seat else {
+            guard var game = payload.game, game.winner == nil, game.current == seat || action.announce == true else {
                 throw Abort(.conflict, reason: "No es tu turno.")
             }
-            if action.draw {
-                guard action.cardID == nil else { throw Abort(.badRequest) }
-                game.drawAndPass(player: seat)
-            } else {
-                guard let id = action.cardID, let card = game.hands[seat].first(where: { $0.id == id }),
-                      game.play(card, player: seat, chosenColor: action.color) else {
-                    throw Abort(.badRequest, reason: "Carta o color no válidos.")
-                }
+            let valid: Bool
+            switch (action.draw, action.pass == true, action.announce == true, action.cardID, action.color) {
+            case (true, false, false, nil, nil):
+                valid = game.draw(player: seat)
+            case (false, true, false, nil, nil):
+                valid = game.pass(player: seat)
+            case (false, false, true, nil, nil):
+                valid = game.announce(player: seat)
+            case (false, false, false, nil, let color?):
+                valid = game.chooseOpeningColor(color, player: seat)
+            case (false, false, false, let id?, let color):
+                guard let card = game.hands[seat].first(where: { $0.id == id }) else { throw Abort(.badRequest) }
+                valid = game.play(card, player: seat, chosenColor: color)
+            default:
+                valid = false
             }
+            guard valid else { throw Abort(.badRequest, reason: "Jugada no válida.") }
             payload.game = game; payload.version += 1
             return try payload.state(code: room.code, user: user)
         }
@@ -118,7 +126,23 @@ private func lockedRoom(
     _ req: Request,
     update: @Sendable @escaping (CardRoom, inout RoomPayload) throws -> CardRoomState
 ) async throws -> CardRoomState {
-    try await req.db.transaction { db in
+    if let sql = req.db as? any SQLDatabase, sql.dialect.name == "sqlite" {
+        // SQLite cannot upgrade two concurrent read transactions to writers.
+        // Compare and replace the original payload in a single atomic statement.
+        let room = try await findRoom(req, db: req.db)
+        let id = try room.requireID()
+        var payload = try JSONDecoder().decode(RoomPayload.self, from: room.payload)
+        let result = try update(room, &payload)
+        let replacement = try JSONEncoder().encode(payload)
+        let rows = try await sql.raw("""
+            UPDATE card_rooms SET payload = \(bind: replacement)
+            WHERE id = \(bind: id) AND payload = \(bind: room.payload)
+            AND expires_at > \(bind: Date()) RETURNING id
+            """).all()
+        guard !rows.isEmpty else { throw Abort(.conflict, reason: "La sala cambió. Actualiza la partida.") }
+        return result
+    }
+    return try await req.db.transaction { db in
         guard let sql = db as? any SQLDatabase else { throw Abort(.internalServerError) }
         let found = try await findRoom(req, db: db)
         let id = try found.requireID()

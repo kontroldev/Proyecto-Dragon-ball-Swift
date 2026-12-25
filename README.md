@@ -17,6 +17,15 @@ También puedes consultar [la versión del proyecto en Kotlin](https://github.co
 
 La rama `refactor-vapor-vercel` sustituye Firebase por un servidor propio y añade el nuevo juego de cartas. La documentación detallada está en la carpeta [`docs`](docs).
 
+### Cambios del 25 de diciembre de 2026
+
+- Se unifica la navegación de la wiki, el reproductor y los juegos con pestañas, listas y botones nativos de SwiftUI, siguiendo las [Human Interface Guidelines de Apple](https://developer.apple.com/design/human-interface-guidelines).
+- La wiki y los favoritos comparten la cuadrícula de personajes y el botón para guardar o quitar favoritos. Con los tamaños de texto de accesibilidad, la cuadrícula pasa a una columna y las listas ocultan las imágenes decorativas.
+- Se adaptan el inicio de sesión y el reproductor a pantallas pequeñas. El reproductor utiliza `@Observable` y la lista identifica las canciones cuyo archivo de audio no está disponible.
+- Se limita a 48 MiB la caché en memoria de Kingfisher. Las imágenes de personajes y transformaciones se reducen según el tamaño de presentación y se cancela su descarga al salir de la vista.
+- Se actualizan las reglas de Cartas Dragon Ball en los modos local y online. Se elimina el límite de cinco minutos, se permite jugar la carta recién robada y se añade el aviso manual de última carta.
+- Se corrigen los conflictos entre la actualización automática de la sala y las jugadas. Se migran las pruebas de la app y del backend a Swift Testing.
+
 ### Preparación del proyecto para el servidor Vapor
 
 - Nueva carpeta [`Backend`](Backend) con un paquete Swift 6.2 basado en Vapor, Fluent y PostgreSQL (Neon en producción).
@@ -41,7 +50,7 @@ Rutas principales del servidor (las privadas requieren `Authorization: Bearer <t
 | GET | `/v1/rooms/:code` | Estado privado de la sala para un miembro |
 | POST | `/v1/rooms/:code/join` | Unirse o reconectar |
 | POST | `/v1/rooms/:code/start` | Iniciar la partida (solo anfitrión) |
-| POST | `/v1/rooms/:code/actions` | Jugar una carta o robar |
+| POST | `/v1/rooms/:code/actions` | Jugar, elegir color inicial, robar, pasar, avisar o señalar |
 
 Consulta [Backend/README.md](Backend/README.md), [la configuración local](docs/CONFIGURACION.md) y [la guía de despliegue en Vercel y Neon](docs/DESPLIEGUE_VERCEL.md).
 
@@ -50,15 +59,18 @@ Consulta [Backend/README.md](Backend/README.md), [la configuración local](docs/
 - Salas privadas de cuatro jugadores humanos identificadas por un código de diez caracteres. El anfitrión crea la sala, comparte el código y la inicia cuando están los cuatro.
 - El servidor es la autoridad de la partida: comprueba pertenencia, turno, versión del estado, posesión de la carta y legalidad de la jugada.
 - Cada jugador recibe solo su mano, el número de cartas de los rivales, la carta superior del descarte y el color activo; nunca el orden del mazo.
-- Cada modificación bloquea la fila de la sala con `SELECT FOR UPDATE` dentro de una transacción, por lo que varias instancias de Vercel comparten la misma partida sin conflictos. El número de versión evita duplicar una jugada si una petición se repite.
-- La app consulta el estado cada dos segundos mientras la pantalla está activa (sin WebSockets en esta versión).
+- PostgreSQL bloquea la fila de la sala con `SELECT FOR UPDATE` dentro de una transacción. En las pruebas con SQLite, la escritura solo se aplica si el estado leído sigue vigente. Si llegan dos jugadas con la misma versión, se acepta una y la otra recibe `409 Conflict`.
+- La app consulta la sala cada dos segundos mientras la pantalla está activa. Las jugadas tienen prioridad sobre la actualización automática y se descartan las respuestas que llegan tarde o pertenecen a una sesión anterior.
 - Las salas caducan a las 24 horas y cada usuario puede tener como máximo cinco salas activas. Para reconectar basta con introducir el mismo código con la misma cuenta.
 
 ### Cartas Dragon Ball
 
-- Nuevas entradas en Juegos: **Cartas Dragon Ball · Contra la máquina** y **Cartas Dragon Ball · Online**.
+- Nuevas entradas en Juegos: **Cartas contra la máquina** y **Cartas online**.
 - Baraja de 108 cartas en cuatro colores (rojo, amarillo, verde y azul), siete cartas por jugador y cuatro jugadores. Se juega por color o valor, con cartas de salto, reversa, +2, comodín de color y +4.
-- Variantes deliberadas: +4 solo si no se tiene el color activo, penalizaciones no acumulables, robar termina el turno, aviso automático de «¡Una carta!» y gana quien vacía su mano. Las reglas se pueden consultar desde el botón Reglas.
+- Una ronda termina al vaciar la mano, sin límite de tiempo. Se aplican las cartas iniciales de acción y se vuelve a sacar si aparece un +4. Al robar se puede jugar solo la carta robada o pasar. Si no se puede jugar, el turno avanza automáticamente.
+- Pulsa «¡Una!» cuando te quede una carta. Si alguien te señala antes de la siguiente jugada o robo, recibes dos cartas. Las penalizaciones de +2 y +4 se aplican incluso al cerrar la ronda y no se acumulan.
+- El motor impide usar +4 si tienes el color activo. Esta adaptación no incluye faroles, desafíos de +4 ni puntuación acumulada entre rondas. Consulta las [reglas de referencia de Mattel](https://service.mattel.com/instruction_sheets/B0001-Eng.pdf).
+- Actualiza la app y el servidor juntos. El cliente necesita los nuevos campos de estado para pasar tras robar y elegir el color inicial.
 - El motor de reglas (`Backend/Sources/CardRules/BattleCards.swift` y `OnlineCards.swift`) es independiente de SwiftUI y del transporte. Xcode compila esos mismos archivos dentro de la app y Vapor los importa como módulo `CardRules`, así que no hay dos versiones de las reglas.
 - Los rivales locales eligen siempre jugadas legales.
 
@@ -66,7 +78,7 @@ Interfaz (`ViewModel/GamesViews/BattleCardsView.swift`):
 
 - Pantalla de preparación para elegir el logotipo de las cartas y el personaje de cada asiento.
 - Mesa con los rivales alrededor, mazo y descarte en el centro, plataforma con flechas que indican el sentido del turno y la mano del jugador abajo.
-- Caras de carta ilustradas con personajes de `Assets.xcassets` y reversos con GokuPeque.
+- Caras de carta ilustradas con personajes de `Assets.xcassets` y reversos con el logotipo elegido.
 - Animaciones de cartas en vuelo al repartir y jugar, destello al jugar una carta y pantalla de ganador.
 - Adaptada a orientación vertical y horizontal: hasta doce cartas se ajustan al ancho y una mano mayor se desplaza horizontalmente.
 - La vista online permite crear una sala, unirse con un código, esperar a los jugadores y jugar sobre la misma mesa.
@@ -75,8 +87,10 @@ El nombre, el logotipo y el diseño de UNO tienen protección de marca, por lo q
 
 ### Estado de validación
 
-- El backend compila y sus pruebas pasan con SQLite en memoria: autenticación, expiración y revocación de sesiones, aislamiento de favoritos y salas, privacidad del estado, cartas especiales, jugadas rechazadas y 100 partidas completas conservando las 108 cartas.
-- `./scripts/test.sh` ejecuta las pruebas de regresión de la app (red, catálogo, favoritos, memoria y Tetrix) con dobles de prueba.
+- El esquema `DragonBallSwift` compila en Xcode. Se ha revisado la pantalla principal en la vista previa de iPad.
+- Desde la raíz, `./scripts/test.sh` ejecuta las 8 pruebas de regresión de la app con Swift Testing y dobles de prueba. Cubren audio, red, catálogo, búsqueda, favoritos, memoria y Tetrix.
+- Desde `Backend`, `swift test` ejecuta 7 pruebas del motor de cartas y 4 del servidor con VaporTesting y SQLite en memoria. Pasan las 11 pruebas, incluida la simulación de 100 partidas que comprueba que se conservan las 108 cartas.
+- La prueba de sala envía dos jugadas simultáneas con la misma versión y comprueba que solo se acepta una. También verifica la autenticación y la privacidad de las manos.
 - **Pendiente:** el servidor no está publicado. Faltan crear la base en Neon, ejecutar las migraciones, desplegar en Vercel, configurar un cliente OAuth propio, sustituir `BackendBaseURL` por la URL real y probar los bloqueos de PostgreSQL y el flujo completo `join/start/actions` contra una base real. Detalles en [VALIDACION_VAPOR](docs/VALIDACION_VAPOR.md) y [CARTAS](docs/CARTAS.md).
 
 ## Refactorización anterior
@@ -183,6 +197,7 @@ Para probar el login, los favoritos o el modo online desde la app, apunta `Backe
 - **Vercel**: despliegue del backend como imagen de contenedor.
 - **Google Sign-In**: acceso mediante cuenta de Google.
 - **Kingfisher**: carga y caché de imágenes remotas.
+- **Swift Testing y VaporTesting**: pruebas de regresión, reglas de cartas y rutas del servidor.
 - **Git y GitHub**: control de versiones y colaboración.
 - **Trello**: seguimiento y organización del proyecto.
 

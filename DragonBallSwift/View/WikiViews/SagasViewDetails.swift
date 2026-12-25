@@ -14,10 +14,15 @@ struct SagasViewDetails: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
 
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 KFImage(URL(string: character.image))
+                    .downsampling(size: CGSize(width: 350, height: 350))
+                    .scaleFactor(displayScale)
+                    .cancelOnDisappear(true)
                     .placeholder { Image(systemName: "photo").font(.largeTitle) }
                     .resizable()
                     .scaledToFit()
@@ -44,6 +49,9 @@ struct SagasViewDetails: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(transformation.title ?? "Transformación").font(.headline)
                             KFImage(URL(string: transformation.image))
+                                .downsampling(size: CGSize(width: 220, height: 220))
+                                .scaleFactor(displayScale)
+                                .cancelOnDisappear(true)
                                 .placeholder { Image(systemName: "photo") }
                                 .resizable().scaledToFit().frame(maxHeight: 220)
                                 .accessibilityHidden(true)

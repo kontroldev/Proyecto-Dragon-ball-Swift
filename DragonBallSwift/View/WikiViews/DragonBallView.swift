@@ -9,15 +9,14 @@ import SwiftUI
 
 struct DragonBallView: View {
     @State private var viewModel: CharactersViewModel
-    @Environment(FavoritesViewModel.self) private var favorites
     @State private var query = ""
-    private let columns = [GridItem(.adaptive(minimum: 160), spacing: 16)]
 
     init(referent: String, logo: String, sagas: String) {
         _viewModel = State(initialValue: CharactersViewModel(referent: referent, logo: logo, sagas: sagas))
     }
 
     var body: some View {
+        let results = viewModel.searchCharacters(characterName: query)
         ScrollView {
             if viewModel.showError && viewModel.characterModel.isEmpty {
                 ContentUnavailableView {
@@ -27,41 +26,14 @@ struct DragonBallView: View {
                 } actions: {
                     Button("Reintentar") { Task { await viewModel.getCharacters() } }
                 }
-            } else if !viewModel.isLoading && viewModel.searchCharacters(characterName: query).isEmpty {
-                ContentUnavailableView.search(text: query)
-            } else {
-                LazyVGrid(columns: columns, spacing: 16) {
-                    ForEach(viewModel.searchCharacters(characterName: query), id: \.id) { character in
-                        VStack(spacing: 0) {
-                            NavigationLink {
-                                SagasViewDetails(character: character, logoDB: .constant(viewModel.logo))
-                            } label: {
-                                BasicCharacterCardView(character: character, logo: viewModel.logo)
-                            }
-                            Button {
-                                Task {
-                                    if favorites.isFavorite(characterID: character.id) {
-                                        _ = await favorites.removeFromFavorites(characterID: character.id)
-                                    } else {
-                                        await favorites.addToFavorites(characterID: character.id)
-                                    }
-                                }
-                            } label: {
-                                Label(
-                                    favorites.isFavorite(characterID: character.id)
-                                        ? "Quitar favorito" : "Guardar favorito",
-                                    systemImage: favorites.isFavorite(characterID: character.id)
-                                        ? "heart.fill" : "heart"
-                                )
-                                .font(.caption)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                            }
-                            .accessibilityLabel("Favorito: \(character.name)")
-                            .accessibilityValue(
-                                favorites.isFavorite(characterID: character.id) ? "Guardado" : "Sin guardar")
-                        }
-                    }
+            } else if !viewModel.isLoading && results.isEmpty {
+                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView("No hay personajes en esta categoría", systemImage: "person.2")
+                } else {
+                    ContentUnavailableView.search(text: query)
                 }
+            } else {
+                CharacterGrid(characters: results, logo: viewModel.logo)
             }
         }
         .padding(.horizontal, 8)
@@ -71,6 +43,29 @@ struct DragonBallView: View {
         .searchable(text: $query, prompt: "Busca un personaje")
         .overlay { if viewModel.isLoading { ProgressView("Cargando personajes…") } }
         .task { if viewModel.characterModel.isEmpty { await viewModel.getCharacters() } }
+    }
+}
+
+struct CharacterGrid: View {
+    @Environment(\.dynamicTypeSize) private var textSize
+    let characters: [CharactersModel]
+    let logo: String
+
+    var body: some View {
+        let column: GridItem.Size = textSize.isAccessibilitySize ? .flexible() : .adaptive(minimum: 160)
+        LazyVGrid(columns: [GridItem(column, spacing: 16)], spacing: 16) {
+            ForEach(characters, id: \.id) { character in
+                VStack(spacing: 0) {
+                    NavigationLink {
+                        SagasViewDetails(character: character, logoDB: .constant(logo))
+                    } label: {
+                        BasicCharacterCardView(character: character, logo: logo)
+                    }
+                    FavoriteButton(character: character)
+                        .font(.subheadline)
+                }
+            }
+        }
     }
 }
 

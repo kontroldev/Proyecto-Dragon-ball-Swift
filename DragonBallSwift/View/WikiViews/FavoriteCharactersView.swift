@@ -41,24 +41,8 @@ struct FavoriteCharactersView: View {
                         "Todavía no hay favoritos", systemImage: "heart",
                         description: Text("Guarda personajes desde la wiki."))
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 160))], spacing: 16) {
-                        ForEach(favorites.favoriteCharacters, id: \.id) { character in
-                            VStack {
-                                NavigationLink {
-                                    SagasViewDetails(character: character, logoDB: .constant("DBLogo"))
-                                } label: {
-                                    BasicCharacterCardView(character: character, logo: "DBLogo")
-                                }
-                                Button("Quitar de favoritos") {
-                                    Task {
-                                        _ = await favorites.removeFromFavorites(characterID: character.id)
-                                    }
-                                }
-                                .frame(minHeight: 44)
-                            }
-                        }
-                    }
-                    .padding(8)
+                    CharacterGrid(characters: favorites.favoriteCharacters, logo: "DBLogo")
+                        .padding(8)
                 }
             }
             .background(Color.backgroundColor)
